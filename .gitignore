@@ -1,0 +1,5 @@
+.godot/
+build/
+scripts/fetch_web_template.py
+scripts/serve_iphone.py
+.DS_Store
