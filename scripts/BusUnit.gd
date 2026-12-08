@@ -40,7 +40,7 @@ var _bump_tween: Tween
 var _bounce_tween: Tween
 
 
-func setup(spec: Dictionary, model_scene: PackedScene, world_pos: Vector3, yaw: float) -> void:
+func setup(spec: Dictionary, world_pos: Vector3, yaw: float) -> void:
 	bus_id = spec["id"]
 	kind = spec["kind"]
 	grid_length = spec["length"]
@@ -57,10 +57,11 @@ func setup(spec: Dictionary, model_scene: PackedScene, world_pos: Vector3, yaw: 
 	_base_y = world_pos.y
 	rotation.y = yaw
 
-	# Instantiate Blender GLB
-	_model_root = model_scene.instantiate()
+	# Local -Z is the front (matches dir_idx 0 yaw and the drive heading).
+	_model_root = Node3D.new()
+	_model_root.name = "Visual"
 	add_child(_model_root)
-	_collect_and_clone_body_materials(_model_root)
+	_build_directional_model()
 	apply_color(color_idx)
 
 	# Add pinpoint click collider matching vehicle dimensions
@@ -75,35 +76,251 @@ func setup(spec: Dictionary, model_scene: PackedScene, world_pos: Vector3, yaw: 
 	_collider_body.add_child(shape_node)
 	add_child(_collider_body)
 
-	# Floating seat badge
+	# Floating seat badge, clear of the roof arrow.
 	_label = Label3D.new()
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_label.no_depth_test = true
-	_label.font_size = 52
-	_label.outline_size = 14
-	_label.outline_modulate = Color(0.08, 0.10, 0.14, 0.95)
+	_label.font_size = 72
+	_label.outline_size = 20
+	_label.outline_modulate = Color(0.04, 0.05, 0.08, 1.0)
 	_label.modulate = Color(1.0, 1.0, 1.0, 1.0)
-	_label.pixel_size = 0.0085
-	_label.position = Vector3(0.0, 1.58, 0.0)
+	_label.pixel_size = 0.0105
+	_label.position = Vector3(0.0, 1.72, 0.0)
+	var font := load("res://assets/fonts/Nunito-ExtraBold.ttf")
+	if font is Font:
+		_label.font = font
 	add_child(_label)
 	_update_label()
 
 
-func _collect_and_clone_body_materials(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		var mesh := mi.mesh
-		if mesh != null:
-			for s in range(mesh.get_surface_count()):
-				var mat := mi.get_active_material(s)
-				if mat != null and mat.resource_name.begins_with("BodyMat"):
-					var dup := mat.duplicate() as StandardMaterial3D
-					if dup != null:
-						mi.set_surface_override_material(s, dup)
-						_body_materials.append(dup)
-	for child in node.get_children():
-		_collect_and_clone_body_materials(child)
+func _build_directional_model() -> void:
+	# Proportions per kind. Front is local -Z so a top-down phone view
+	# still shows a nose, a dark windscreen and a roof arrow.
+	var length := 1.88
+	var width := 0.90
+	var body_h := 0.40
+	var cabin_h := 0.40
+	var cabin_len := 0.86
+	var cabin_z := 0.26
+	var wheel_z := 0.56
+	var side_windows := 0.0
+	match kind:
+		"minibus":
+			length = 2.02
+			width = 0.96
+			body_h = 0.46
+			cabin_h = 0.50
+			cabin_len = 1.48
+			cabin_z = 0.10
+			wheel_z = 0.64
+			side_windows = 0.95
+		"bus":
+			length = 3.02
+			width = 1.00
+			body_h = 0.50
+			cabin_h = 0.54
+			cabin_len = 2.28
+			cabin_z = 0.14
+			wheel_z = 1.02
+			side_windows = 1.55
+
+	var wheel_r := 0.20
+	var body_mat := _paint(Color.WHITE, 0.88, 0.05)
+	_body_materials.append(body_mat)
+	var glass := _paint(Color(0.04, 0.07, 0.12), 0.45, 0.04, true)
+	var lamp := _paint(Color(1.0, 0.97, 0.82), 1.0, 0.0, true)
+	var tail := _paint(Color(0.92, 0.05, 0.08), 1.0, 0.0, true)
+	var dark := _paint(Color(0.08, 0.09, 0.11), 0.7, 0.04, true)
+	var cream := _paint(Color(0.99, 0.97, 0.90), 1.0, 0.0, true)
+	var rubber := _paint(Color(0.08, 0.08, 0.09), 0.92, 0.02)
+	var rim := _paint(Color(0.82, 0.85, 0.90), 0.35, 0.2)
+
+	var body_y := wheel_r + body_h * 0.42
+	_add_box(_model_root, Vector3(width * 0.98, body_h, length * 0.98), Vector3(0.0, body_y, 0.0), body_mat)
+	# Dark skirt so the body separates from the lot.
+	_add_box(_model_root, Vector3(width * 0.90, 0.08, length * 0.90), Vector3(0.0, wheel_r * 0.55, 0.0), dark)
+
+	var cabin_y := body_y + body_h * 0.5 + cabin_h * 0.42
+	var cabin_w := width * 0.90
+	_add_box(_model_root, Vector3(cabin_w, cabin_h, cabin_len), Vector3(0.0, cabin_y, cabin_z), body_mat)
+
+	# Slanted windscreen across the front of the cab. This is the main
+	# "this end is the front" cue when the camera is steep.
+	var cabin_front_z := cabin_z - cabin_len * 0.5
+	var screen := _add_box(
+		_model_root,
+		Vector3(cabin_w * 0.88, cabin_h * 0.72, 0.07),
+		Vector3(0.0, cabin_y + 0.02, cabin_front_z + 0.02),
+		glass
+	)
+	screen.rotation.x = 0.62
+
+	# Side glass, visible once the camera is low enough to show the flanks.
+	if side_windows > 0.15:
+		for side in [-1.0, 1.0]:
+			_add_box(
+				_model_root,
+				Vector3(0.045, cabin_h * 0.46, side_windows),
+				Vector3(side * cabin_w * 0.5, cabin_y + 0.02, cabin_z + 0.06),
+				glass
+			)
+
+	# Nose: dark grille plus two lamps that sit proud of the front face.
+	var nose_z := -length * 0.5 - 0.03
+	_add_box(_model_root, Vector3(width * 0.34, 0.12, 0.07), Vector3(0.0, body_y + 0.02, nose_z), dark)
+	for side in [-1.0, 1.0]:
+		_add_box(
+			_model_root,
+			Vector3(width * 0.16, 0.13, 0.08),
+			Vector3(side * width * 0.30, body_y + 0.02, nose_z),
+			lamp
+		)
+	# One red bar at the back, not a second pair of lamps, so the rear cannot be mistaken for the nose.
+	_add_box(
+		_model_root,
+		Vector3(width * 0.72, 0.11, 0.07),
+		Vector3(0.0, body_y + 0.04, length * 0.5 + 0.03),
+		tail
+	)
+
+	# Cream destination board on the longer vehicles, tucked above the windscreen.
+	if kind != "car":
+		_add_box(
+			_model_root,
+			Vector3(cabin_w * 0.46, 0.10, 0.06),
+			Vector3(0.0, cabin_y + cabin_h * 0.34, cabin_front_z - 0.02),
+			cream
+		)
+
+	# Flat dark windscreen painted on the roof. A slanted pane disappears
+	# when the camera is nearly overhead, and this band does not.
+	var roof_y := cabin_y + cabin_h * 0.5
+	var glass_len := maxf(0.28, cabin_len * 0.30)
+	_add_box(
+		_model_root,
+		Vector3(cabin_w * 0.88, 0.055, glass_len),
+		Vector3(0.0, roof_y + 0.02, cabin_front_z + glass_len * 0.62),
+		glass
+	)
+
+	# Large roof chevron. Cream outline under a near-black arrow so it
+	# reads on yellow and on blue alike. Tip points at the windscreen.
+	var arrow_len := cabin_len * 0.62
+	var arrow_w := cabin_w * 0.70
+	var arrow_z := cabin_z + cabin_len * 0.14
+	var arrow_outline := _add_mesh(_model_root, _arrow_mesh(arrow_len + 0.08, arrow_w + 0.08, 0.035), cream)
+	arrow_outline.position = Vector3(0.0, roof_y + 0.03, arrow_z)
+	var arrow := _add_mesh(_model_root, _arrow_mesh(arrow_len, arrow_w, 0.04), dark)
+	arrow.position = Vector3(0.0, roof_y + 0.05, arrow_z)
+
+	for wz in [-wheel_z, wheel_z]:
+		for side in [-1.0, 1.0]:
+			var wx: float = float(side) * (width * 0.50 + 0.02)
+			_add_wheel(_model_root, Vector3(wx, wheel_r, float(wz)), wheel_r, rubber, rim)
+
+
+func _paint(color: Color, rough: float, spec: float, unshaded: bool = false) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = rough
+	mat.metallic = 0.0
+	mat.metallic_specular = spec
+	if unshaded:
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat
+
+
+func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	mi.position = pos
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(mi)
+	return mi
+
+
+func _add_mesh(parent: Node3D, mesh: Mesh, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func _add_wheel(parent: Node3D, pos: Vector3, radius: float, tire: Material, rim_mat: Material) -> void:
+	var tire_mi := MeshInstance3D.new()
+	var tire_mesh := CylinderMesh.new()
+	tire_mesh.top_radius = radius
+	tire_mesh.bottom_radius = radius
+	tire_mesh.height = 0.14
+	tire_mesh.radial_segments = 16
+	tire_mi.mesh = tire_mesh
+	tire_mi.material_override = tire
+	tire_mi.position = pos
+	tire_mi.rotation.z = PI * 0.5
+	tire_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(tire_mi)
+
+	var rim_mi := MeshInstance3D.new()
+	var rim_mesh := CylinderMesh.new()
+	rim_mesh.top_radius = radius * 0.48
+	rim_mesh.bottom_radius = radius * 0.48
+	rim_mesh.height = 0.16
+	rim_mesh.radial_segments = 14
+	rim_mi.mesh = rim_mesh
+	rim_mi.material_override = rim_mat
+	rim_mi.position = pos
+	rim_mi.rotation.z = PI * 0.5
+	rim_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(rim_mi)
+
+
+func _arrow_mesh(length: float, width: float, thickness: float) -> ArrayMesh:
+	var head_len := length * 0.48
+	var shaft_w := width * 0.36
+	var z_tip := -length * 0.5
+	var z_notch := z_tip + head_len
+	var z_tail := length * 0.5
+	var outline := PackedVector2Array([
+		Vector2(0.0, z_tip),
+		Vector2(width * 0.5, z_notch),
+		Vector2(shaft_w * 0.5, z_notch),
+		Vector2(shaft_w * 0.5, z_tail),
+		Vector2(-shaft_w * 0.5, z_tail),
+		Vector2(-shaft_w * 0.5, z_notch),
+		Vector2(-width * 0.5, z_notch),
+	])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var count := outline.size()
+	for i in range(1, count - 1):
+		_arrow_vert(st, outline[0], thickness)
+		_arrow_vert(st, outline[i], thickness)
+		_arrow_vert(st, outline[i + 1], thickness)
+		_arrow_vert(st, outline[0], 0.0)
+		_arrow_vert(st, outline[i + 1], 0.0)
+		_arrow_vert(st, outline[i], 0.0)
+	for i in range(count):
+		var j := (i + 1) % count
+		var a := outline[i]
+		var b := outline[j]
+		_arrow_vert(st, a, 0.0)
+		_arrow_vert(st, b, 0.0)
+		_arrow_vert(st, b, thickness)
+		_arrow_vert(st, a, 0.0)
+		_arrow_vert(st, b, thickness)
+		_arrow_vert(st, a, thickness)
+	st.generate_normals()
+	return st.commit()
+
+
+func _arrow_vert(st: SurfaceTool, p: Vector2, y: float) -> void:
+	st.add_vertex(Vector3(p.x, y, p.y))
 
 
 func apply_color(new_color_idx: int) -> void:
@@ -111,6 +328,9 @@ func apply_color(new_color_idx: int) -> void:
 	var col := Palette.get_color(color_idx)
 	for mat in _body_materials:
 		mat.albedo_color = col
+		mat.roughness = 0.88
+		mat.metallic = 0.0
+		mat.metallic_specular = 0.05
 		mat.emission_enabled = false
 
 
@@ -123,7 +343,7 @@ func set_hovered(active: bool) -> void:
 	for mat in _body_materials:
 		mat.emission_enabled = active
 		mat.emission = Palette.get_color(color_idx)
-		mat.emission_energy_multiplier = 0.25 if active else 0.0
+		mat.emission_energy_multiplier = 0.12 if active else 0.0
 	if _model_root != null:
 		_model_root.position.y = 0.08 if active else 0.0
 
