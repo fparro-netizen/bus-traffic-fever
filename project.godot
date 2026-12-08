@@ -29,4 +29,4 @@ textures/vram_compression/import_etc2_astc=true
 textures/vram_compression/import_s3tc_bptc=true
 anti_aliasing/quality/msaa_3d=2
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
-environment/defaults/default_clear_color=Color(0.56, 0.80, 0.96, 1)
+environment/defaults/default_clear_color=Color(0.18, 0.58, 0.95, 1)

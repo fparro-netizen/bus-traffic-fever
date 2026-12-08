@@ -97,7 +97,7 @@ func setup_on_loop(
 
 func _instantiate_model(model_scene: PackedScene) -> void:
 	_model_root = model_scene.instantiate()
-	_model_root.scale = Vector3.ONE * 0.66
+	_model_root.scale = Vector3.ONE * 0.72
 	add_child(_model_root)
 	_tint_shirt(_model_root)
 
@@ -110,10 +110,14 @@ func _tint_shirt(node: Node) -> void:
 		if mesh != null:
 			for s in range(mesh.get_surface_count()):
 				var mat := mi.get_active_material(s)
-				if mat != null and mat.resource_name.begins_with("ShirtMat"):
-					var dup := mat.duplicate() as StandardMaterial3D
+				if mat is StandardMaterial3D:
+					var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 					if dup != null:
-						dup.albedo_color = Palette.get_color(color_idx)
+						dup.roughness = 0.82
+						dup.metallic = 0.0
+						dup.metallic_specular = 0.06
+						if mat.resource_name.begins_with("ShirtMat"):
+							dup.albedo_color = Palette.get_color(color_idx)
 						mi.set_surface_override_material(s, dup)
 	for child in node.get_children():
 		_tint_shirt(child)
